@@ -1,4 +1,4 @@
-param(
+param (
     [switch]$Install
 )
 
@@ -15,65 +15,151 @@ foreach ($tool in $tools) {
     Write-Output "---------------------------------------"
     Write-Output "Checking $tool..."
 
+    $version = ""
     $available = $false
-    $versionOutput = ""
 
     if ($tool -eq "node") {
-        $versionOutput = & node --version 2>&1
-        if ($LASTEXITCODE -eq 0) { $available = $true }
+        $result = node --version 2>$null
+        if ($LASTEXITCODE -eq 0 -and $result) {
+            $version = $result.Trim()
+            $available = $true
+        }
     } elseif ($tool -eq "npm") {
-        $versionOutput = & npm --version 2>&1
-        if ($LASTEXITCODE -eq 0) { $available = $true }
+        $result = npm --version 2>$null
+        if ($LASTEXITCODE -eq 0 -and $result) {
+            $version = $result.Trim()
+            $available = $true
+        } else {
+            Write-Output "npm check failed. Attempting Set-ExecutionPolicy..."
+            Set-ExecutionPolicy RemoteSigned -Scope CurrentUser 2>&1 | Out-Null
+            $result = npm --version 2>$null
+            if ($LASTEXITCODE -eq 0 -and $result) {
+                $version = $result.Trim()
+                $available = $true
+            }
+        }
     } elseif ($tool -eq "php") {
-        $versionOutput = & php --version 2>&1
-        if ($LASTEXITCODE -eq 0) { $available = $true; $versionOutput = ($versionOutput | Select-Object -First 1) }
+        $result = php --version 2>$null
+        if ($LASTEXITCODE -eq 0 -and $result) {
+            $firstLine = ($result -split "`n")[0]
+            if ($firstLine -match "PHP\s+([\d\.]+)") {
+                $version = $matches[1]
+            } else {
+                $version = $firstLine.Trim()
+            }
+            $available = $true
+        }
     } elseif ($tool -eq "python") {
-        $versionOutput = & python --version 2>&1
-        if ($LASTEXITCODE -eq 0) { $available = $true }
+        $result = python --version 2>$null
+        if ($LASTEXITCODE -eq 0 -and $result) {
+            $version = $result.Trim()
+            $available = $true
+        } else {
+            $result = python3 --version 2>$null
+            if ($LASTEXITCODE -eq 0 -and $result) {
+                $version = $result.Trim()
+                $available = $true
+            }
+        }
     } elseif ($tool -eq "uv") {
-        $versionOutput = & uv --version 2>&1
-        if ($LASTEXITCODE -eq 0) { $available = $true }
+        $result = uv --version 2>$null
+        if ($LASTEXITCODE -eq 0 -and $result) {
+            $version = $result.Trim()
+            $available = $true
+        }
     } elseif ($tool -eq "composer") {
-        $versionOutput = & composer --version 2>&1
-        if ($LASTEXITCODE -eq 0) { $available = $true }
+        $result = composer --version 2>$null
+        if ($LASTEXITCODE -eq 0 -and $result) {
+            if ($result -match "Composer\s+version\s+([\d\.]+)") {
+                $version = $matches[1]
+            } else {
+                $version = $result.Trim()
+            }
+            $available = $true
+        }
     }
 
     if ($available) {
+        Write-Output "[PASS] $tool is available. Version: $version"
         $passCount++
-        Write-Output "[PASS] $tool is available. Version: $versionOutput"
     } else {
+        Write-Output "[FAIL] $tool is not available."
         $failCount++
-        Write-Output "$tool is not available."
-        Write-Output "$versionOutput"
-
-        if ($tool -eq "npm") {
-            Write-Output "Attempting to set execution policy to allow script execution..."
-            Set-ExecutionPolicy RemoteSigned -Scope CurrentUser
-            Write-Output "Execution policy updated. Restart PowerShell and try again."
-        }
-
         if ($Install) {
             Write-Output "Installing $tool..."
-
             if ($tool -eq "node") {
-                winget install OpenJS.NodeJS.LTS
+                Write-Output "Downloading and installing Node.js..."
+                $installer = "https://nodejs.org/dist/v20.12.2/node-v20.12.2-x64.msi"
+                $outPath = "$env:TEMP\node-installer.msi"
+                try {
+                    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                    Invoke-WebRequest -Uri $installer -OutFile $outPath
+                    Write-Output "Running Node.js installer..."
+                    Start-Process msiexec.exe -ArgumentList "/i `"$outPath`" /quiet /norestart" -Wait
+                    Write-Output "Node.js installation completed."
+                } catch {
+                    Write-Output "Node.js installation failed: $_"
+                }
             } elseif ($tool -eq "npm") {
-                Write-Output "npm is bundled with Node.js. Install Node.js first."
+                Write-Output "npm is bundled with Node.js. Please install Node.js first."
             } elseif ($tool -eq "php") {
-                winget install PHP.PHP
+                Write-Output "Downloading and installing PHP..."
+                $phpZip = "https://windows.php.net/downloads/releases/php-8.3.6-nts-Win32-vs16-x64.zip"
+                $zipPath = "$env:TEMP\php.zip"
+                $extractPath = "C:\php"
+                try {
+                    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                    Invoke-WebRequest -Uri $phpZip -OutFile $zipPath
+                    Expand-Archive -Path $zipPath -DestinationPath $extractPath -Force
+                    $currentPath = [Environment]::GetEnvironmentVariable("Path", "User")
+                    if ($currentPath -notlike "*C:\php*") {
+                        [Environment]::SetEnvironmentVariable("Path", "$currentPath;C:\php", "User")
+                    }
+                    Write-Output "PHP installation completed."
+                } catch {
+                    Write-Output "PHP installation failed: $_"
+                }
             } elseif ($tool -eq "python") {
-                winget install Python.Python
+                Write-Output "Downloading and installing Python..."
+                $installer = "https://www.python.org/ftp/python/3.12.3/python-3.12.3-amd64.exe"
+                $outPath = "$env:TEMP\python-installer.exe"
+                try {
+                    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                    Invoke-WebRequest -Uri $installer -OutFile $outPath
+                    Write-Output "Running Python installer..."
+                    Start-Process $outPath -ArgumentList "/quiet InstallAllUsers=1 PrependPath=1" -Wait
+                    Write-Output "Python installation completed."
+                } catch {
+                    Write-Output "Python installation failed: $_"
+                }
             } elseif ($tool -eq "uv") {
-                winget install astral.uv
+                Write-Output "Installing uv via official script..."
+                try {
+                    $scriptPath = "$env:TEMP\uv-install.ps1"
+                    Invoke-WebRequest -Uri "https://astral.sh/uv/install.ps1" -OutFile $scriptPath
+                    & $scriptPath
+                    Write-Output "uv installation completed."
+                } catch {
+                    Write-Output "uv installation failed: $_"
+                }
             } elseif ($tool -eq "composer") {
-                winget install Composer.Composer
+                Write-Output "Downloading and installing Composer..."
+                $setupPath = "$env:TEMP\composer-setup.php"
+                $composerPath = "C:\ProgramData\ComposerSetup\composer.phar"
+                try {
+                    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                    Invoke-WebRequest -Uri "https://getcomposer.org/installer" -OutFile $setupPath
+                    php $setupPath --install-dir="C:\ProgramData\ComposerSetup" --filename=composer.phar
+                    Write-Output "Composer installation completed."
+                } catch {
+                    Write-Output "Composer installation failed: $_"
+                }
             }
         }
     }
-
-    Write-Output ""
 }
 
+Write-Output ""
 Write-Output "======================================="
 Write-Output "| Check complete. Passed: $passCount, Failed: $failCount"
 Write-Output "======================================="
